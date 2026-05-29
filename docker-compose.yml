@@ -1,0 +1,39 @@
+services:
+  signal-cli:
+    image: registry.gitlab.com/packaging/signal-cli/signal-cli-jre:latest
+    restart: unless-stopped
+    command:
+      - -a
+      - ${SIGNAL_ACCOUNT}
+      - daemon
+      - --http
+      - signal-cli:8080
+    volumes:
+      - signal-data:/var/lib/signal-cli
+    networks:
+      - signal-bot
+
+  transcriber-bot:
+    build:
+      context: ./bot
+    restart: unless-stopped
+    volumes:
+      - signal-data:/var/lib/signal-cli
+    environment:
+      SIGNAL_ACCOUNT: ${SIGNAL_ACCOUNT}
+      SIGNAL_RPC_URL: ${SIGNAL_RPC_URL:-http://signal-cli:8080/api/v1}
+      TARGET_GROUP_IDS: ${TARGET_GROUP_IDS:-}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-it}
+      TRANSCRIBE_CONCURRENCY: ${TRANSCRIBE_CONCURRENCY:-1}
+    depends_on:
+      - signal-cli
+    networks:
+      - signal-bot
+
+volumes:
+  signal-data:
+
+networks:
+  signal-bot:
