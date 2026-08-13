@@ -7,6 +7,14 @@ DEFAULT_WHISPER_MODEL = "small"
 DEFAULT_WHISPER_COMPUTE_TYPE = "int8"
 DEFAULT_WHISPER_LANGUAGE = "it"
 DEFAULT_TRANSCRIBE_CONCURRENCY = 1
+DEFAULT_TRANSCRIPTION_MODE = "local"
+TRANSCRIPTION_MODES = frozenset(
+    {"local", "openai_compatible", "local_with_openai_fallback"}
+)
+DEFAULT_OPENAI_COMPATIBLE_BASE_URL = ""
+DEFAULT_OPENAI_COMPATIBLE_API_KEY = ""
+DEFAULT_OPENAI_COMPATIBLE_MODEL = ""
+DEFAULT_OPENAI_COMPATIBLE_TIMEOUT_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -18,6 +26,15 @@ class Settings:
     whisper_compute_type: str
     whisper_language: str
     transcribe_concurrency: int
+    transcription_mode: str = DEFAULT_TRANSCRIPTION_MODE
+    openai_compatible_base_url: str = DEFAULT_OPENAI_COMPATIBLE_BASE_URL
+    openai_compatible_api_key: str = DEFAULT_OPENAI_COMPATIBLE_API_KEY
+    openai_compatible_model: str = DEFAULT_OPENAI_COMPATIBLE_MODEL
+    openai_compatible_timeout_seconds: float = DEFAULT_OPENAI_COMPATIBLE_TIMEOUT_SECONDS
+
+    def __post_init__(self) -> None:
+        if self.transcription_mode not in TRANSCRIPTION_MODES:
+            raise ValueError(f"Unknown transcription mode: {self.transcription_mode}")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -31,6 +48,23 @@ class Settings:
             transcribe_concurrency=_positive_int_env(
                 "TRANSCRIBE_CONCURRENCY",
                 DEFAULT_TRANSCRIBE_CONCURRENCY,
+            ),
+            transcription_mode=_string_env("TRANSCRIPTION_MODE", DEFAULT_TRANSCRIPTION_MODE),
+            openai_compatible_base_url=_string_env(
+                "OPENAI_COMPATIBLE_BASE_URL",
+                DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
+            ),
+            openai_compatible_api_key=_string_env(
+                "OPENAI_COMPATIBLE_API_KEY",
+                DEFAULT_OPENAI_COMPATIBLE_API_KEY,
+            ),
+            openai_compatible_model=_string_env(
+                "OPENAI_COMPATIBLE_MODEL",
+                DEFAULT_OPENAI_COMPATIBLE_MODEL,
+            ),
+            openai_compatible_timeout_seconds=_positive_float_env(
+                "OPENAI_COMPATIBLE_TIMEOUT_SECONDS",
+                DEFAULT_OPENAI_COMPATIBLE_TIMEOUT_SECONDS,
             ),
         )
 
@@ -68,6 +102,22 @@ def _positive_int_env(name: str, default: int) -> int:
         parsed = int(value)
     except ValueError as exc:
         raise ValueError(f"{name} must be an integer") from exc
+
+    if parsed <= 0:
+        raise ValueError(f"{name} must be greater than zero")
+
+    return parsed
+
+
+def _positive_float_env(name: str, default: float) -> float:
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
 
     if parsed <= 0:
         raise ValueError(f"{name} must be greater than zero")
