@@ -7,6 +7,7 @@ from time import sleep
 from typing import Collection
 
 from config import Settings
+from openai_compatible_transcriber import OpenAICompatibleTranscriber
 from signal_client import AudioAttachment, Quote, SignalClient
 from transcriber import Transcriber
 
@@ -15,6 +16,17 @@ LOG = logging.getLogger(__name__)
 HEALTH_CHECK_INTERVAL_SECONDS = 5
 REPLY_PREFIX = "Trascrizione:"
 WHISPER_DEVICE = "cpu"
+
+TRANSCRIPTION_MODE_LOCAL = "local"
+TRANSCRIPTION_MODE_OPENAI_COMPATIBLE = "openai_compatible"
+TRANSCRIPTION_MODE_FALLBACK = "local_with_openai_fallback"
+TRANSCRIPTION_MODES = frozenset(
+    {
+        TRANSCRIPTION_MODE_LOCAL,
+        TRANSCRIPTION_MODE_OPENAI_COMPATIBLE,
+        TRANSCRIPTION_MODE_FALLBACK,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -50,19 +62,70 @@ def enqueue_audio_jobs(
             LOG.info("Queued audio attachment from group=%s path=%s", event.group_id, attachment.path)
 
 
-def worker_loop(
+def validate_transcription_mode(mode: str) -> None:
+    if mode not in TRANSCRIPTION_MODES:
+        raise ValueError(f"Unknown transcription mode: {mode}")
+
+
+def build_transcribers(
+    settings: Settings,
+) -> tuple[Transcriber | None, OpenAICompatibleTranscriber | None]:
+    mode = settings.transcription_mode
+
+    validate_transcription_mode(mode)
+
+    local = None
+    if mode in (TRANSCRIPTION_MODE_LOCAL, TRANSCRIPTION_MODE_FALLBACK):
+        local = Transcriber(
+            model_name=settings.whisper_model,
+            device=WHISPER_DEVICE,
+            compute_type=settings.whisper_compute_type,
+            language=settings.whisper_language,
+        )
+
+    remote = None
+    if mode in (TRANSCRIPTION_MODE_OPENAI_COMPATIBLE, TRANSCRIPTION_MODE_FALLBACK):
+        remote = OpenAICompatibleTranscriber(
+            base_url=settings.openai_compatible_base_url,
+            api_key=settings.openai_compatible_api_key,
+            model=settings.openai_compatible_model,
+            language=settings.whisper_language,
+            timeout=settings.openai_compatible_timeout_seconds,
+        )
+
+    return local, remote
+
+
+def load_backends(
     worker_id: int,
     settings: Settings,
-    job_queue: Queue[AudioJob],
-) -> None:
-    signal_client = SignalClient(settings.signal_rpc_url, settings.signal_account)
-    transcriber = Transcriber(
-        model_name=settings.whisper_model,
-        device=WHISPER_DEVICE,
-        compute_type=settings.whisper_compute_type,
-        language=settings.whisper_language,
-    )
+    local_transcriber: Transcriber | None,
+    remote_transcriber: OpenAICompatibleTranscriber | None,
+) -> list[Transcriber | OpenAICompatibleTranscriber]:
+    mode = settings.transcription_mode
 
+    if mode == TRANSCRIPTION_MODE_OPENAI_COMPATIBLE:
+        assert remote_transcriber is not None
+        remote_transcriber.load()
+        return [remote_transcriber]
+
+    if mode == TRANSCRIPTION_MODE_FALLBACK:
+        assert local_transcriber is not None
+        assert remote_transcriber is not None
+        backends: list[Transcriber | OpenAICompatibleTranscriber] = []
+        try:
+            local_transcriber.load()
+            backends.append(local_transcriber)
+        except Exception:
+            LOG.exception(
+                "Worker %s failed to load local Whisper model; using remote transcriber",
+                worker_id,
+            )
+        remote_transcriber.load()
+        backends.append(remote_transcriber)
+        return backends
+
+    assert local_transcriber is not None
     while True:
         try:
             LOG.info(
@@ -72,20 +135,63 @@ def worker_loop(
                 WHISPER_DEVICE,
                 settings.whisper_compute_type,
             )
-            transcriber.load()
+            local_transcriber.load()
             LOG.info("Worker %s Whisper model ready", worker_id)
-            break
+            return [local_transcriber]
         except Exception:
             LOG.exception("Worker %s failed to load Whisper model; retrying", worker_id)
             sleep(HEALTH_CHECK_INTERVAL_SECONDS)
 
+
+def transcribe_with_backends(
+    worker_id: int,
+    backends: list[Transcriber | OpenAICompatibleTranscriber],
+    audio_path: Path,
+    content_type: str,
+) -> str | None:
+    for backend in backends:
+        backend_name = type(backend).__name__
+        try:
+            transcript = backend.transcribe(audio_path, content_type=content_type)
+            LOG.info("Worker %s transcription succeeded via backend=%s", worker_id, backend_name)
+            return transcript
+        except Exception:
+            LOG.exception("Worker %s transcription failed via backend=%s", worker_id, backend_name)
+
+    return None
+
+
+def worker_loop(
+    worker_id: int,
+    settings: Settings,
+    job_queue: Queue[AudioJob],
+) -> None:
+    signal_client = SignalClient(settings.signal_rpc_url, settings.signal_account)
+    local_transcriber, remote_transcriber = build_transcribers(settings)
+    backends = load_backends(worker_id, settings, local_transcriber, remote_transcriber)
+
     while True:
         job = job_queue.get()
         try:
-            LOG.info("Worker %s transcribing audio path=%s", worker_id, job.attachment.path)
-            transcript = transcriber.transcribe(job.attachment.path)
-            signal_client.send_group_message(job.group_id, f"{REPLY_PREFIX}\n{transcript}", quote=job.quote)
-            LOG.info("Worker %s sent transcript for path=%s", worker_id, job.attachment.path)
+            transcript = transcribe_with_backends(
+                worker_id,
+                backends,
+                job.attachment.path,
+                job.attachment.content_type,
+            )
+            if transcript is None:
+                LOG.warning(
+                    "Worker %s no backend could transcribe audio path=%s",
+                    worker_id,
+                    job.attachment.path,
+                )
+            else:
+                signal_client.send_group_message(
+                    job.group_id,
+                    f"{REPLY_PREFIX}\n{transcript}",
+                    quote=job.quote,
+                )
+                LOG.info("Worker %s sent transcript for path=%s", worker_id, job.attachment.path)
         except Exception:
             LOG.exception("Worker %s failed to process audio path=%s", worker_id, job.attachment.path)
         finally:
@@ -122,6 +228,7 @@ def start_workers(
 def main() -> None:
     configure_logging()
     settings = Settings.from_env()
+    validate_transcription_mode(settings.transcription_mode)
     LOG.info("Signal transcription bot starting")
     LOG.info(
         "Configured account=%s rpc_url=%s target_group_configured=%s whisper_model=%s",

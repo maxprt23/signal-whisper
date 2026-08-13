@@ -10,7 +10,7 @@ class Transcriber:
         self.language = language
         self._model: Any | None = None
 
-    def transcribe(self, audio_path: Path) -> str:
+    def transcribe(self, audio_path: Path, content_type: str = "") -> str:
         if not audio_path.is_file():
             raise FileNotFoundError(f"Audio file does not exist: {audio_path}")
 
