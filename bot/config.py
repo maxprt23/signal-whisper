@@ -11,6 +11,9 @@ DEFAULT_TRANSCRIPTION_MODE = "local"
 TRANSCRIPTION_MODES = frozenset(
     {"local", "openai_compatible", "local_with_openai_fallback"}
 )
+REMOTE_TRANSCRIPTION_MODES = frozenset(
+    {"openai_compatible", "local_with_openai_fallback"}
+)
 DEFAULT_OPENAI_COMPATIBLE_BASE_URL = ""
 DEFAULT_OPENAI_COMPATIBLE_API_KEY = ""
 DEFAULT_OPENAI_COMPATIBLE_MODEL = ""
@@ -35,6 +38,25 @@ class Settings:
     def __post_init__(self) -> None:
         if self.transcription_mode not in TRANSCRIPTION_MODES:
             raise ValueError(f"Unknown transcription mode: {self.transcription_mode}")
+
+        if self.transcription_mode in REMOTE_TRANSCRIPTION_MODES:
+            self._validate_remote_settings()
+
+    def _validate_remote_settings(self) -> None:
+        missing = [
+            name
+            for name, value in (
+                ("OPENAI_COMPATIBLE_BASE_URL", self.openai_compatible_base_url),
+                ("OPENAI_COMPATIBLE_API_KEY", self.openai_compatible_api_key),
+                ("OPENAI_COMPATIBLE_MODEL", self.openai_compatible_model),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(
+                f"Missing required environment variable(s) for transcription_mode="
+                f"{self.transcription_mode}: {', '.join(missing)}"
+            )
 
     @classmethod
     def from_env(cls) -> "Settings":
