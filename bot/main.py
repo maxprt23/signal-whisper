@@ -147,11 +147,12 @@ def transcribe_with_backends(
     worker_id: int,
     backends: list[Transcriber | OpenAICompatibleTranscriber],
     audio_path: Path,
+    content_type: str,
 ) -> str | None:
     for backend in backends:
         backend_name = type(backend).__name__
         try:
-            transcript = backend.transcribe(audio_path)
+            transcript = backend.transcribe(audio_path, content_type=content_type)
             LOG.info("Worker %s transcription succeeded via backend=%s", worker_id, backend_name)
             return transcript
         except Exception:
@@ -172,7 +173,12 @@ def worker_loop(
     while True:
         job = job_queue.get()
         try:
-            transcript = transcribe_with_backends(worker_id, backends, job.attachment.path)
+            transcript = transcribe_with_backends(
+                worker_id,
+                backends,
+                job.attachment.path,
+                job.attachment.content_type,
+            )
             if transcript is None:
                 LOG.warning(
                     "Worker %s no backend could transcribe audio path=%s",

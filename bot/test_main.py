@@ -78,7 +78,7 @@ class WorkerStartupTests(unittest.TestCase):
 
         self.assertEqual(transcriber.load.call_count, 2)
         sleep.assert_called_once_with(5)
-        transcriber.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
+        transcriber.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
         signal_client.send_group_message.assert_called_once_with(
             "target-group",
             "Trascrizione:\nciao",
@@ -264,7 +264,7 @@ class WorkerFallbackTests(unittest.TestCase):
         local.load.assert_not_called()
         local.transcribe.assert_not_called()
         remote.load.assert_called_once()
-        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
+        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
         signal_client.send_group_message.assert_called_once_with(
             "target-group",
             "Trascrizione:\nremoto",
@@ -297,7 +297,7 @@ class WorkerFallbackTests(unittest.TestCase):
 
         local.load.assert_called_once()
         remote.load.assert_called_once()
-        local.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
+        local.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
         remote.transcribe.assert_not_called()
         signal_client.send_group_message.assert_called_once_with(
             "target-group",
@@ -329,8 +329,8 @@ class WorkerFallbackTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 worker_loop(worker_id=1, settings=settings, job_queue=job_queue)
 
-        local.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
-        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
+        local.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
+        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
         signal_client.send_group_message.assert_called_once_with(
             "target-group",
             "Trascrizione:\nremoto",
@@ -363,7 +363,7 @@ class WorkerFallbackTests(unittest.TestCase):
 
         local.load.assert_called_once()
         local.transcribe.assert_not_called()
-        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
+        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
         signal_client.send_group_message.assert_called_once_with(
             "target-group",
             "Trascrizione:\nremoto",
@@ -394,8 +394,8 @@ class WorkerFallbackTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 worker_loop(worker_id=1, settings=settings, job_queue=job_queue)
 
-        local.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
-        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"))
+        local.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
+        remote.transcribe.assert_called_once_with(Path("/tmp/audio.ogg"), content_type="audio/ogg")
         signal_client.send_group_message.assert_not_called()
         cleanup_audio_file.assert_called_once_with(Path("/tmp/audio.ogg"))
 
