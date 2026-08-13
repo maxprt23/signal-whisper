@@ -42,6 +42,81 @@ WHISPER_MODEL=large-v3-turbo
 
 `large` is an alias for `large-v3`, and `turbo` is an alias for `large-v3-turbo`. Avoid `.en` and `distil-*` models for non-English audio. For the full current list, see the `faster-whisper` model map: https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/utils.py
 
+## Transcription Backends
+
+`TRANSCRIPTION_MODE` selects the transcription backend:
+
+| Mode | Behavior |
+| --- | --- |
+| `local` | Use only the local faster-whisper model (default). |
+| `openai_compatible` | Use only a remote OpenAI-compatible API. The local Whisper model is not loaded. |
+| `local_with_openai_fallback` | Try local transcription first; fall back to the remote API only if local transcription fails. |
+
+Local transcription remains the default, so existing deployments keep working unchanged.
+
+### Remote provider configuration
+
+The `openai_compatible` and `local_with_openai_fallback` modes require the remote API details:
+
+```env
+OPENAI_COMPATIBLE_BASE_URL=https://api.openai.com/v1
+OPENAI_COMPATIBLE_API_KEY=sk-your-key
+OPENAI_COMPATIBLE_MODEL=whisper-1
+OPENAI_COMPATIBLE_TIMEOUT_SECONDS=60
+```
+
+The bot POSTs the audio file as `multipart/form-data` to `{OPENAI_COMPATIBLE_BASE_URL}/audio/transcriptions` with fields `file`, `model`, and `language`, using `Authorization: Bearer <key>`. `WHISPER_LANGUAGE` is used for both local and remote transcription. Self-hosted and unauthenticated endpoints are not supported.
+
+### Local only
+
+```env
+TRANSCRIPTION_MODE=local
+WHISPER_MODEL=small
+WHISPER_LANGUAGE=it
+```
+
+### Remote primary (OpenAI)
+
+```env
+TRANSCRIPTION_MODE=openai_compatible
+OPENAI_COMPATIBLE_BASE_URL=https://api.openai.com/v1
+OPENAI_COMPATIBLE_API_KEY=sk-your-key
+OPENAI_COMPATIBLE_MODEL=whisper-1
+```
+
+### Remote primary (OpenRouter)
+
+```env
+TRANSCRIPTION_MODE=openai_compatible
+OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_COMPATIBLE_API_KEY=sk-or-your-key
+OPENAI_COMPATIBLE_MODEL=openai/whisper-large-v3
+```
+
+### Local with remote fallback
+
+```env
+TRANSCRIPTION_MODE=local_with_openai_fallback
+WHISPER_MODEL=small
+OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_COMPATIBLE_API_KEY=sk-or-your-key
+OPENAI_COMPATIBLE_MODEL=openai/whisper-large-v3
+```
+
+### Privacy and cost
+
+Remote transcription uploads each voice message to the configured provider. The provider may store or process the audio, and may charge per request or per second of audio. Do not use a remote provider for audio you would not share with it, and review the provider's pricing before enabling remote modes.
+
+### Common errors
+
+- **Authentication (`401`)** — the API key is wrong, revoked, or not authorized for the provider. Check `OPENAI_COMPATIBLE_API_KEY`.
+- **Not found (`404`)** — the base URL or model name is wrong. Make sure `OPENAI_COMPATIBLE_BASE_URL` points at the API root and `OPENAI_COMPATIBLE_MODEL` is supported.
+- **Rate limit (`429`)** — the provider is throttling requests. Retry later or reduce traffic; the bot does not auto-retry.
+- **Unsupported model (`400`)** — `OPENAI_COMPATIBLE_MODEL` is not available on the chosen provider. For OpenRouter use the full slug such as `openai/whisper-large-v3`.
+- **Timeout** — the provider did not respond within `OPENAI_COMPATIBLE_TIMEOUT_SECONDS`. Increase the value for slow providers or split long recordings; most providers time out after about 60 seconds per request.
+
+The API key is never written to logs or error messages.
+
 ## Register Signal
 
 Start only Signal first:
